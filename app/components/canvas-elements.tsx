@@ -757,6 +757,9 @@ export function InlineTextEditor({
       spellCheck={false}
       className="pointer-events-auto absolute cursor-text select-text whitespace-pre-wrap outline-none"
       style={{
+        // Text typed into an empty block lands in the editor itself, not in
+        // the (empty) segment: it gets the font of the first segment
+        ...measurer.css(initialLines[0]?.font ?? ""),
         left: block.x,
         top: pageHeight - block.y - baselineOffset,
         width: block.maxWidth ?? pageWidth,
