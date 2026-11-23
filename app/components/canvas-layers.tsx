@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
+import { Switch } from "~/components/ui/switch";
 import {
   Tooltip,
   TooltipContent,
@@ -37,6 +38,8 @@ export type CanvasLayer = {
   id: string;
   kind: "qrcode" | "text";
   label: string;
+  // Switched off (the QR code), so it is not on the page
+  hidden?: boolean;
 };
 
 // The label of a text block layer: its text (cut off by the width of the list)
@@ -62,6 +65,7 @@ export type CanvasBackground = {
 export function CanvasLayers({
   layers,
   background,
+  qrSettings,
   selectedId,
   onSelect,
   onHover,
@@ -70,6 +74,8 @@ export function CanvasLayers({
 }: {
   layers: CanvasLayer[];
   background: CanvasBackground;
+  // Whether the QR code is on the page, switched in its row
+  qrSettings: { show: boolean; onChange: (show: boolean) => void };
   selectedId: string | null;
   onSelect: (layer: CanvasLayer) => void;
   // The layer under the pointer (or with keyboard focus), null when none
@@ -105,7 +111,7 @@ export function CanvasLayers({
     <button
       type="button"
       aria-current={layer.id === selectedId}
-      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${layer.id === selectedId ? "bg-accent font-medium" : ""} ${layer.id === draggingId ? "opacity-50" : ""} ${layer.kind === "text" ? "pr-8" : ""}`}
+      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${layer.id === selectedId ? "bg-accent font-medium" : ""} ${layer.id === draggingId ? "opacity-50" : ""} ${layer.hidden ? "text-muted-foreground" : ""} ${layer.kind === "text" ? "pr-8" : layer.kind === "qrcode" ? "pr-12" : ""}`}
       onClick={() => onSelect(layer)}
       onPointerEnter={() => onHover(layer.id)}
       onPointerLeave={() => onHover(null)}
@@ -226,6 +232,7 @@ export function CanvasLayers({
         </li>
         {qrLayer && (
           <li
+            className="relative"
             // Dragging over the QR code drops above the first text layer
             onDragOver={(e) => {
               if (draggingId === null) return;
@@ -241,6 +248,15 @@ export function CanvasLayers({
             }}
           >
             {layerButton(qrLayer)}
+            <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
+              <Switch
+                size="sm"
+                checked={qrSettings.show}
+                onCheckedChange={qrSettings.onChange}
+                aria-label="Show QR code"
+                title={qrSettings.show ? "Hide QR code" : "Show QR code"}
+              />
+            </div>
           </li>
         )}
         {textLayers.map((layer, i) => (

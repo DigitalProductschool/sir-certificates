@@ -172,3 +172,53 @@ export function mergeSegments(input: Segment[]): Segment[] {
   }
   return result;
 }
+
+// Replaces a range (the selection, or the cursor if empty) with text, e.g. a
+// variable. The text gets the font of the segment at the range (the one before
+// it where two meet). A cursor inside a variable moves behind it, so variables
+// are not broken apart. Returns the new segments and the cursor position
+// behind the inserted text.
+export function insertTextAtRange(
+  lines: Segment[],
+  range: TextRange,
+  text: string,
+): { lines: Segment[]; caret: number } {
+  const whole = lines.map((line) => line.text).join("");
+  let start = Math.min(Math.max(range.start, 0), whole.length);
+  let end = Math.min(Math.max(range.end, start), whole.length);
+  if (start === end) {
+    const inside = variableSpans(whole).find(
+      (span) => span.start < start && span.end > start,
+    );
+    if (inside) start = end = inside.end;
+  }
+  let position = 0;
+  let target = -1;
+  const result = lines.map((line, i) => {
+    const from = position;
+    position += line.text.length;
+    const cutStart = Math.max(start, from) - from;
+    const cutEnd = Math.min(end, position) - from;
+    if (target === -1 && start <= position) target = i;
+    return cutEnd > cutStart
+      ? {
+          ...line,
+          text: line.text.slice(0, cutStart) + line.text.slice(cutEnd),
+        }
+      : line;
+  });
+  if (target === -1) target = result.length - 1;
+  if (target === -1) return { lines, caret: start };
+  // Where the insertion point is in the target segment, after the cut
+  let before = 0;
+  for (let i = 0; i < target; i++) before += result[i].text.length;
+  const offset = start - before;
+  result[target] = {
+    ...result[target],
+    text:
+      result[target].text.slice(0, offset) +
+      text +
+      result[target].text.slice(offset),
+  };
+  return { lines: result, caret: start + text.length };
+}

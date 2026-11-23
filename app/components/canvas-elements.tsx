@@ -25,9 +25,12 @@ import {
 import {
   fontTargetRange,
   fontsInRange,
+  insertTextAtRange,
   setFontInRange,
   type TextRange,
 } from "~/lib/text-segments";
+import { VariableMenu } from "~/components/variable-menu";
+import { CERTIFICATE_VARIABLE_GROUPS } from "~/lib/variables";
 import { generateRandomId, hexToRgbArray, rgbToHex } from "~/lib/utils";
 import type { Measurer } from "~/components/canvas-render";
 import type { Typeface } from "~/generated/prisma/client";
@@ -180,7 +183,7 @@ function WidthHandle({
   return (
     <div
       data-no-pan
-      className="pointer-events-auto absolute flex cursor-ew-resize touch-none items-center justify-center"
+      className="pointer-events-auto absolute z-[5] flex cursor-ew-resize touch-none items-center justify-center"
       style={{
         // Centered on the outline of the box, which is drawn 2px away from it
         left: "calc(100% + 3px * var(--ui-scale))",
@@ -218,7 +221,7 @@ function MoveHandle({
   return (
     <div
       data-no-pan
-      className="pointer-events-auto absolute flex cursor-move touch-none items-center justify-center bg-[#0d99ff]"
+      className="pointer-events-auto absolute z-[5] flex cursor-move touch-none items-center justify-center bg-[#0d99ff]"
       style={{
         // The outline is drawn 2px away from the box and is 2px thick: its outer
         // edge is 4px outside. The handle touches that edge on the left and is
@@ -248,7 +251,9 @@ function MoveHandle({
 // Shell of the property boxes shown above a selected element.
 // Styled like the tooltip component, but drawn in the page (not a portal) so it
 // follows panning and zooming; --ui-scale keeps its on-screen size constant.
-// It takes pointer events, so the canvas is not dragged from it.
+// It takes pointer events, so the canvas is not dragged from it. Its z-index
+// puts it (and the handles, below it) above the bounding boxes of other
+// elements, which would otherwise catch the clicks where they overlap.
 function InfoBox({ children }: { children: React.ReactNode }) {
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the handler only keeps the focus where it is
@@ -267,7 +272,7 @@ function InfoBox({ children }: { children: React.ReactNode }) {
           e.preventDefault();
         }
       }}
-      className="pointer-events-auto absolute left-1/2 flex w-max cursor-default select-none items-center gap-3 whitespace-nowrap rounded-md bg-primary px-3 py-1.5 text-xs tabular-nums text-primary-foreground"
+      className="pointer-events-auto absolute left-1/2 z-10 flex w-max cursor-default select-none items-center gap-3 whitespace-nowrap rounded-md bg-primary px-3 py-1.5 text-xs tabular-nums text-primary-foreground"
       style={{
         bottom: "calc(100% + 12px * var(--ui-scale))",
         transform: "translateX(-50%) scale(var(--ui-scale))",
@@ -340,13 +345,17 @@ function NumberField({
   );
 }
 
+// Color swatch that opens a color picker (in the toolbars above elements)
 function ColorField({
   color,
   title,
+  showHex = true,
   onChange,
 }: {
   color: [number, number, number];
   title: string;
+  // Show the hex code next to the swatch (the picker has a hex field anyway)
+  showHex?: boolean;
   onChange: (color: [number, number, number]) => void;
 }) {
   const hex = rgbToHex(color);
@@ -359,13 +368,13 @@ function ColorField({
           type="button"
           title={title}
           aria-label={title}
-          className="flex items-center gap-1.5 rounded-sm font-mono outline-none focus-visible:ring-1 focus-visible:ring-primary-foreground"
+          className={`flex items-center gap-1.5 rounded-sm font-mono outline-none focus-visible:ring-1 focus-visible:ring-current`}
         >
           <span
-            className="size-3.5 rounded-sm border border-primary-foreground/40"
+            className="size-3.5 rounded-sm border border-current/40"
             style={{ backgroundColor: `#${hex}` }}
           />
-          {hex}
+          {showHex && hex}
         </button>
       </PopoverTrigger>
       {/* The popover is a portal, but its events bubble through the React tree
@@ -409,18 +418,38 @@ export function BlockInfo({
   block,
   typefaces,
   selection,
-  currentWidth,
+  textBox,
+  pageWidth,
   onChange,
 }: {
   block: PrismaJson.TextBlock;
   typefaces: Pick<Typeface, "id" | "name">[];
   // The selection (or cursor) in the text editor, as character offsets
   selection: TextRange | null;
-  // The width of the block as shown, where it has no max width
-  currentWidth: number;
-  onChange: (changes: Partial<PrismaJson.TextBlock>) => void;
+  // Where the text of the block is on the page (null without text), and the
+  // page width: for changing between auto and a fixed width, and the
+  // alignment of a block without max width, without moving the text
+  textBox: { x: number; width: number } | null;
+  pageWidth: number;
+  // restore: the selection to set in the text editor, if the text changed
+  onChange: (
+    changes: Partial<PrismaJson.TextBlock>,
+    restore?: TextRange,
+  ) => void;
 }) {
   const align = block.align ?? "left";
+  // How far the widest line starts right of the X of the block: it is aligned
+  // within the max width, or within the page width if there is none
+  const textOffset = (
+    alignment: "left" | "center" | "right",
+    maxWidth: number | undefined,
+  ) => {
+    if (!textBox) return 0;
+    const free = (maxWidth ?? pageWidth) - textBox.width;
+    return alignment === "center" ? free / 2 : alignment === "right" ? free : 0;
+  };
+  // The cursor behind a variable that was just inserted
+  const caretAfterInsert = useRef<TextRange | null>(null);
   // The font applies to the selected text, or the word at the cursor. If that
   // has several fonts, none is shown as selected.
   const range = selection && fontTargetRange(block.lines, selection);
@@ -489,14 +518,26 @@ export function BlockInfo({
         label="W"
         title="Max width (optional)"
         value={block.maxWidth}
-        fallback={Math.round(currentWidth)}
+        fallback={textBox ? Math.round(textBox.width) : undefined}
         min={block.size}
         optional
-        onChange={(maxWidth) => onChange({ maxWidth })}
+        onChange={(maxWidth) => {
+          // Between auto and a fixed width, X changes so the text stays
+          if (
+            textBox &&
+            (maxWidth === undefined) !== (block.maxWidth === undefined)
+          ) {
+            const x = Math.round(textBox.x - textOffset(align, maxWidth));
+            onChange({ maxWidth, x });
+          } else {
+            onChange({ maxWidth });
+          }
+        }}
       />
       <ColorField
         color={block.color ?? [0, 0, 0]}
         title="Text color"
+        showHex={false}
         onChange={(color) => onChange({ color })}
       />
       <NumberField
@@ -528,12 +569,53 @@ export function BlockInfo({
             aria-label={`Align ${value}`}
             aria-pressed={align === value}
             className={`rounded-xs p-0.5 outline-none focus-visible:ring-1 focus-visible:ring-primary-foreground ${align === value ? "bg-primary-foreground/25" : "opacity-60 hover:opacity-100"}`}
-            onClick={() => onChange({ align: value })}
+            onClick={() => {
+              // Without max width, the text is aligned within the page width
+              // from the X of the block: X changes with the alignment, so the
+              // text stays where it is
+              if (block.maxWidth === undefined && textBox) {
+                onChange({
+                  align: value,
+                  x: Math.round(textBox.x - textOffset(value, undefined)),
+                });
+              } else {
+                onChange({ align: value });
+              }
+            }}
           >
             <Icon className="size-3.5" />
           </button>
         ))}
       </div>
+      <VariableMenu
+        groups={CERTIFICATE_VARIABLE_GROUPS}
+        triggerSize="icon-sm"
+        triggerClassName="size-6 text-primary-foreground hover:bg-primary-foreground/20 hover:text-primary-foreground"
+        onInsert={(placeholder) => {
+          // Replaces the selection, or goes in at the cursor
+          const { lines, caret } = insertTextAtRange(
+            block.lines,
+            selection ?? {
+              start: block.lines.reduce((sum, l) => sum + l.text.length, 0),
+              end: block.lines.reduce((sum, l) => sum + l.text.length, 0),
+            },
+            `{${placeholder}}`,
+          );
+          caretAfterInsert.current = { start: caret, end: caret };
+          onChange({ lines }, caretAfterInsert.current);
+        }}
+        onClose={() => {
+          // The focus goes back to the text, behind the variable
+          const caret = caretAfterInsert.current;
+          caretAfterInsert.current = null;
+          const editor = document.querySelector<HTMLElement>(
+            `[data-editor="${CSS.escape(block.id)}"]`,
+          );
+          if (!editor) return;
+          editor.focus();
+          if (caret) selectEditorRange(editor, caret);
+        }}
+      />
     </InfoBox>
   );
 }
@@ -570,11 +652,13 @@ export function QRCodeInfo({
       <ColorField
         color={qrcode.color}
         title="Fill color"
+        showHex={false}
         onChange={(color) => onChange({ color })}
       />
       <ColorField
         color={qrcode.background}
         title="Background color"
+        showHex={false}
         onChange={(background) => onChange({ background })}
       />
     </InfoBox>

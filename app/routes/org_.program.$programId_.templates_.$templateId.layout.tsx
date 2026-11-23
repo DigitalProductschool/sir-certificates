@@ -21,7 +21,7 @@ import {
   useNavigate,
   useRouteError,
 } from "react-router";
-import { ArrowLeft, Settings } from "lucide-react";
+import { ArrowLeft, Copy, Plus, Settings } from "lucide-react";
 
 import {
   CanvasElement,
@@ -36,6 +36,7 @@ import {
   TextToken,
   placeTextBlock,
   textBlockBox,
+  textExtent,
   useTextMeasurer,
 } from "~/components/canvas-render";
 
@@ -178,6 +179,10 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 // and bottom
 const OFF_PAGE_VERTICAL = 100;
 
+// The Edit/Preview switch is hidden for now; the preview mode still works
+// (set to true to show the switch again)
+const SHOW_MODE_SWITCH = false;
+
 // The editor state starts from the loaded template. The key restarts it when
 // another template is selected, but not when the same template is saved.
 export default function TemplateCanvasPage({
@@ -225,6 +230,7 @@ function TemplateCanvas({
   // Set while the focus moves on from the editor with the Tab key
   const tabFromEditor = useRef(false);
   const widthAtStart = useRef(0);
+  const resizeXAtStart = useRef(0);
   const positionAtStart = useRef({ x: 0, y: 0 });
   // The selection in the text editor (character offsets), for the font of the
   // word at the cursor. A change of the segments mounts the editor again
@@ -446,9 +452,12 @@ function TemplateCanvas({
   // drawn first, then the texts in the order of the layout, later ones over
   // earlier ones
   const layers: CanvasLayer[] = [
-    ...(qrcode.show
-      ? [{ id: "qrcode", kind: "qrcode" as const, label: "QR code" }]
-      : []),
+    {
+      id: "qrcode",
+      kind: "qrcode" as const,
+      label: "QR code",
+      hidden: !qrcode.show,
+    },
     ...layout.map((block) => ({
       id: block.id,
       kind: "text" as const,
@@ -478,6 +487,8 @@ function TemplateCanvas({
   // canvas to it if it is offscreen
   const selectLayer = (layer: CanvasLayer) => {
     if (layer.kind === "qrcode") {
+      // Not on the page while it is switched off
+      if (!qrcode.show) return;
       setSelected(null);
       setQrSelected(true);
       // The QR code is deselected when its box loses the focus
@@ -513,19 +524,59 @@ function TemplateCanvas({
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#fafafa]">
       {/* Sticky header; transparent, so only the controls cover the canvas */}
-      <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center gap-2 p-3 [&>*]:pointer-events-auto">
-        <Button
-          variant="outline"
-          className="h-10 bg-background shadow-xs"
-          asChild
-        >
-          <Link to={`${templatePath}/edit-layout`}>
-            <ArrowLeft />
-            <span className="max-w-40 truncate">{program.name}</span>
-          </Link>
-        </Button>
+      <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center gap-2 p-3">
+        <div className="pointer-events-none flex flex-1 items-center gap-2 [&>*]:pointer-events-auto">
+          <Button
+            variant="outline"
+            className="h-10 bg-background shadow-xs"
+            asChild
+          >
+            <Link to={`${templatePath}/edit-layout`}>
+              <ArrowLeft />
+              <span className="max-w-40 truncate">{program.name}</span>
+            </Link>
+          </Button>
+        </div>
 
-        <div className="ml-2 flex flex-wrap items-center gap-2">
+        <div className="pointer-events-none grid grid-cols-[1fr_auto_1fr] items-center gap-2 [&>*]:pointer-events-auto">
+          <div className="flex items-center justify-end gap-2">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="bg-background"
+                  asChild
+                >
+                  <Link
+                    to={`/org/program/${program.id}/templates/create`}
+                    aria-label="Add template"
+                  >
+                    <Plus />
+                  </Link>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Add template</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="bg-background"
+                  asChild
+                >
+                  <Link
+                    to={`${templatePath}/duplicate`}
+                    aria-label="Duplicate template"
+                  >
+                    <Copy />
+                  </Link>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Duplicate template</TooltipContent>
+            </Tooltip>
+          </div>
           <Select
             key={template.id}
             defaultValue={String(template.id)}
@@ -561,102 +612,96 @@ function TemplateCanvas({
               )}
             </SelectContent>
           </Select>
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="outline"
-                size="icon"
-                className="bg-background"
-                asChild
-              >
-                <Link
-                  to={`${templatePath}/edit-meta`}
-                  aria-label="Edit template settings"
+          <div className="flex items-center gap-2">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="bg-background"
+                  asChild
                 >
-                  <Settings />
-                </Link>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              Edit template settings
-            </TooltipContent>
-          </Tooltip>
-          <Button variant="outline" className="bg-background" asChild>
-            <Link to={`${templatePath}/duplicate`}>Duplicate template</Link>
-          </Button>
-          <Button variant="outline" className="bg-background" asChild>
-            <Link to={`/org/program/${program.id}/templates/create`}>
-              Add template
-            </Link>
-          </Button>
+                  <Link
+                    to={`${templatePath}/edit-meta`}
+                    aria-label="Edit template settings"
+                  >
+                    <Settings />
+                  </Link>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                Edit template settings
+              </TooltipContent>
+            </Tooltip>
+            {SHOW_MODE_SWITCH && (
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                value={mode}
+                onValueChange={(value) => {
+                  if (value !== "edit" && value !== "preview") return;
+                  setSelected(null);
+                  setQrSelected(false);
+                  setTool("select");
+                  setHoveredLayerId(null);
+                  setMode(value);
+                }}
+                className="bg-background"
+                aria-label="Mode"
+              >
+                <ToggleGroupItem value="edit" className="px-3">
+                  Edit
+                </ToggleGroupItem>
+                <ToggleGroupItem value="preview" className="px-3">
+                  Preview
+                </ToggleGroupItem>
+              </ToggleGroup>
+            )}
+          </div>
         </div>
 
-        <div className="grow" />
-
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          value={mode}
-          onValueChange={(value) => {
-            if (value !== "edit" && value !== "preview") return;
-            setSelected(null);
-            setQrSelected(false);
-            setTool("select");
-            setHoveredLayerId(null);
-            setMode(value);
-          }}
-          className="bg-background"
-          aria-label="Mode"
-        >
-          <ToggleGroupItem value="edit" className="px-3">
-            Edit
-          </ToggleGroupItem>
-          <ToggleGroupItem value="preview" className="px-3">
-            Preview
-          </ToggleGroupItem>
-        </ToggleGroup>
-
-        {/* Always in the layout, so the buttons next to it do not move when it
+        <div className="pointer-events-none flex flex-1 items-center justify-end gap-2 [&>*]:pointer-events-auto">
+          {/* Always in the layout, so the buttons next to it do not move when it
             appears; shown as soon as the template differs from the saved one,
             not only once the autosave has stored a draft */}
-        <Button
-          type="button"
-          variant="outline"
-          aria-hidden={!(isDirty || draft)}
-          tabIndex={isDirty || draft ? 0 : -1}
-          disabled={!(isDirty || draft)}
-          className={`bg-background transition-opacity duration-150 ${isDirty || draft ? "opacity-100" : "pointer-events-none opacity-0"}`}
-          onClick={() => setConfirmingDiscard(true)}
-        >
-          Discard changes
-        </Button>
-        <DiscardChangesDialog
-          open={confirmingDiscard}
-          onOpenChange={setConfirmingDiscard}
-          onConfirm={() => {
-            autosave.discard();
-            loadVersion({ layout: template.layout, qrcode: savedQrcode });
-          }}
-        />
-
-        {/* Publishes through the action of the classic editor route */}
-        <fetcher.Form method="POST" action={`${templatePath}/edit-layout`}>
-          <input
-            type="hidden"
-            name="layout"
-            value={JSON.stringify(layoutToSave)}
-          />
-          <input type="hidden" name="qrcode" value={JSON.stringify(qrcode)} />
           <Button
-            type="submit"
-            variant={isDirty ? "default" : "outline"}
-            className={isDirty ? "" : "bg-background"}
-            disabled={fetcher.state !== "idle"}
+            type="button"
+            variant="outline"
+            aria-hidden={!(isDirty || draft)}
+            tabIndex={isDirty || draft ? 0 : -1}
+            disabled={!(isDirty || draft)}
+            className={`bg-background transition-opacity duration-150 ${isDirty || draft ? "opacity-100" : "pointer-events-none opacity-0"}`}
+            onClick={() => setConfirmingDiscard(true)}
           >
-            Save changes
+            Discard changes
           </Button>
-        </fetcher.Form>
+          <DiscardChangesDialog
+            open={confirmingDiscard}
+            onOpenChange={setConfirmingDiscard}
+            onConfirm={() => {
+              autosave.discard();
+              loadVersion({ layout: template.layout, qrcode: savedQrcode });
+            }}
+          />
+
+          {/* Publishes through the action of the classic editor route */}
+          <fetcher.Form method="POST" action={`${templatePath}/edit-layout`}>
+            <input
+              type="hidden"
+              name="layout"
+              value={JSON.stringify(layoutToSave)}
+            />
+            <input type="hidden" name="qrcode" value={JSON.stringify(qrcode)} />
+            <Button
+              type="submit"
+              variant={isDirty ? "default" : "outline"}
+              className={isDirty ? "" : "bg-background"}
+              disabled={fetcher.state !== "idle"}
+            >
+              Save changes
+            </Button>
+          </fetcher.Form>
+        </div>
       </header>
 
       <CanvasViewport
@@ -807,7 +852,7 @@ function TemplateCanvas({
                   )}
                 </CanvasElement>
               )}
-              {placedBlocks.map(({ block, box }) => {
+              {placedBlocks.map(({ block, lines, box }) => {
                 const isSelected = block.id === selected?.id;
                 // A block without text is still shown while it is edited
                 const shown =
@@ -829,21 +874,26 @@ function TemplateCanvas({
                     selected={isSelected}
                     highlighted={block.id === hoveredLayerId}
                     onResizeWidth={{
-                      // A block without maxWidth starts at its current width
+                      // A block without maxWidth starts at the size of its text,
+                      // where it is: its X is then the left edge of the text,
+                      // so nothing moves when the width is set
                       onStart: () => {
-                        widthAtStart.current = shown.x + shown.width - block.x;
+                        resizeXAtStart.current =
+                          block.maxWidth === undefined ? shown.x : block.x;
+                        widthAtStart.current = shown.width;
                       },
                       onMove: (distance) => {
+                        const x = resizeXAtStart.current;
                         const maxWidth = clamp(
                           Math.round(
                             widthAtStart.current + distance / pixelsPerPoint,
                           ),
                           block.size,
-                          template.pageWidth - block.x,
+                          template.pageWidth - x,
                         );
                         setLayout((current) =>
                           current.map((b) =>
-                            b.id === block.id ? { ...b, maxWidth } : b,
+                            b.id === block.id ? { ...b, x, maxWidth } : b,
                           ),
                         );
                       },
@@ -887,11 +937,12 @@ function TemplateCanvas({
                             ? editorSelection
                             : null
                         }
-                        currentWidth={shown.x + shown.width - block.x}
-                        onChange={(changes) => {
+                        textBox={textExtent(lines)}
+                        pageWidth={template.pageWidth}
+                        onChange={(changes, restore) => {
                           if (changes.lines) {
                             // Segments changed: the editor is mounted again
-                            setRestoreSelection(editorSelection);
+                            setRestoreSelection(restore ?? editorSelection);
                             setEditorVersion((version) => version + 1);
                           }
                           setLayout((current) =>
@@ -927,6 +978,13 @@ function TemplateCanvas({
       {mode === "edit" && (
         <CanvasLayers
           layers={layers}
+          qrSettings={{
+            show: qrcode.show,
+            onChange: (show) => {
+              setQrcode((current) => ({ ...current, show }));
+              if (!show) setQrSelected(false);
+            },
+          }}
           background={{
             hasPdf: template.backgroundBytes !== null,
             // Archived templates are read-only

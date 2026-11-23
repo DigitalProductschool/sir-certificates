@@ -167,6 +167,16 @@ export function placeTextBlock(
   });
 }
 
+// Where the text itself is on the page (left edge of the leftmost line and
+// the width of the widest one), whatever the maximum width of the block is.
+// null if the block has no text.
+export function textExtent(lines: PlacedLine[]) {
+  if (lines.length === 0) return null;
+  const left = Math.min(...lines.map((l) => l.tokens[0].x));
+  const right = Math.max(...lines.map((l) => l.tokens[0].x + l.width));
+  return { x: left, width: right - left };
+}
+
 // Bounding box of a block in PDF points (top is measured from the page
 // bottom), or null if the block has no text. It hugs the text, unless the block
 // has a maximum width.
