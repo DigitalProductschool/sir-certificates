@@ -44,6 +44,7 @@ import {
   textLayerLabel,
   type CanvasLayer,
 } from "~/components/canvas-layers";
+import { CanvasPdfDrop } from "~/components/canvas-pdf-drop";
 import { CanvasToolbar } from "~/components/canvas-toolbar";
 import {
   CSS_PX_PER_POINT,
@@ -58,7 +59,10 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
@@ -69,7 +73,9 @@ import {
 } from "~/components/ui/tooltip";
 
 import { applyReplacements } from "~/lib/variables";
-import { generateRandomId } from "~/lib/utils";
+import { generateRandomId, stableStringify } from "~/lib/utils";
+import { DiscardChangesDialog } from "~/components/discard-changes-dialog";
+import { useDraftAutosave } from "~/hooks/use-draft-autosave";
 import { requireAdminWithProgram } from "~/lib/auth.server";
 import { prisma } from "~/lib/prisma.server";
 import { getTemplateSampleReplacements, sampleQR } from "~/lib/pdf.server";
@@ -88,8 +94,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
       id: true,
       name: true,
       templates: {
-        select: { id: true, name: true },
-        orderBy: { name: "asc" },
+        select: { id: true, name: true, isArchived: true },
+        orderBy: [{ isArchived: "asc" }, { name: "asc" }],
       },
     },
   });
@@ -108,12 +114,21 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   // Same fallback as the classic editor, until all templates have QR settings
   const qrcode = template.qrcode ?? sampleQR;
 
+  // The unpublished draft, if there is one; the editor starts from it
+  const draft = template.draft
+    ? {
+        layout: template.draft.layout,
+        qrcode: template.draft.qrcode ?? qrcode,
+      }
+    : null;
+  const draftUpdatedAt = template.draftUpdatedAt?.toISOString() ?? null;
+
   // The font for new text blocks: the one of the first text in the layout, or
   // otherwise a regular weight typeface
+  const fontsOf = (blocks: PrismaJson.TextBlock[]) =>
+    blocks.flatMap((block) => block.lines.map((line) => line.font));
   const defaultFont =
-    template.layout.flatMap((block) =>
-      block.lines.map((line) => line.font),
-    )[0] ??
+    fontsOf(draft?.layout ?? template.layout)[0] ??
     (
       (await prisma.typeface.findFirst({
         where: { weight: 400 },
@@ -127,11 +142,12 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     )?.name ??
     "";
 
-  // Only the fonts used by the layout (and new blocks) are needed to measure
+  // Only the fonts used by the layouts (and new blocks) are needed to measure
   // the text
   const fontNames = new Set([
     defaultFont,
-    ...template.layout.flatMap((block) => block.lines.map((line) => line.font)),
+    ...fontsOf(template.layout),
+    ...fontsOf(draft?.layout ?? []),
   ]);
   const typefaces = await prisma.typeface.findMany({
     where: { name: { in: [...fontNames] } },
@@ -148,6 +164,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     program,
     template,
     qrcode,
+    draft,
+    draftUpdatedAt,
     typefaces,
     defaultFont,
     sampleReplacements,
@@ -159,17 +177,6 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 // width to the left and right (see the move handle), and this much at the top
 // and bottom
 const OFF_PAGE_VERTICAL = 100;
-
-// JSON with the keys of objects in a fixed order, to compare values. The
-// database returns the keys in another order than they were saved in.
-const stableStringify = (value: unknown) =>
-  JSON.stringify(value, (_, v) =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v).sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : v,
-  );
 
 // The editor state starts from the loaded template. The key restarts it when
 // another template is selected, but not when the same template is saved.
@@ -183,6 +190,8 @@ function TemplateCanvas({
   program,
   template,
   qrcode: savedQrcode,
+  draft,
+  draftUpdatedAt,
   typefaces,
   defaultFont,
   sampleReplacements,
@@ -190,6 +199,7 @@ function TemplateCanvas({
 }: Route.ComponentProps["loaderData"]) {
   const navigate = useNavigate();
   const fetcher = useFetcher();
+  const uploadFetcher = useFetcher();
   const canvas = useCanvasView(template.pageWidth, template.pageHeight);
   const { view, pixelsPerPoint } = canvas;
 
@@ -199,7 +209,7 @@ function TemplateCanvas({
   // The text blocks being edited, and the one open in the inline text editor
   // (with the pointer position of the click to place the cursor, or null if
   // it was opened with the keyboard)
-  const [layout, setLayout] = useState(template.layout);
+  const [layout, setLayout] = useState(draft?.layout ?? template.layout);
   const [selected, setSelected] = useState<{
     id: string;
     point: { x: number; y: number } | null;
@@ -226,7 +236,7 @@ function TemplateCanvas({
   const [restoreSelection, setRestoreSelection] = useState<TextRange | null>(
     null,
   );
-  const [qrcode, setQrcode] = useState(savedQrcode);
+  const [qrcode, setQrcode] = useState(draft?.qrcode ?? savedQrcode);
   // Saved with neighbouring segments of the same font merged
   const withMergedSegments = (blocks: PrismaJson.TextBlock[]) =>
     blocks.map((block) => ({ ...block, lines: mergeSegments(block.lines) }));
@@ -242,6 +252,63 @@ function TemplateCanvas({
     stableStringify(layoutToSave) !==
       stableStringify(withMergedSegments(template.layout)) ||
     stableStringify(qrcode) !== stableStringify(savedQrcode);
+
+  // Draft: the editor starts from the draft, if there is one, and autosaves
+  // changes to it. Only "Save changes" makes them the saved (live) template.
+  const stateKey = stableStringify({ layout: layoutToSave, qrcode });
+  // The state as it was loaded (or switched to): nothing is saved before the
+  // user changes it
+  const [loadedKey, setLoadedKey] = useState(() =>
+    stableStringify({
+      layout: withMergedSegments(draft?.layout ?? template.layout),
+      qrcode: draft?.qrcode ?? savedQrcode,
+    }),
+  );
+  const publishedKey = stableStringify({
+    layout: withMergedSegments(template.layout),
+    qrcode: savedQrcode,
+  });
+  // What the editor shows: the published version while it is unchanged,
+  // otherwise it is the draft
+  const version = stateKey === publishedKey ? "published" : "draft";
+  const templatePath = `/org/program/${program.id}/templates/${template.id}`;
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  // Replaces the background PDF, through the action of the classic editor route
+  const uploadBackground = (file: File) => {
+    const formData = new FormData();
+    formData.set("pdf", file);
+    uploadFetcher.submit(formData, {
+      method: "POST",
+      encType: "multipart/form-data",
+      action: `${templatePath}/edit-layout`,
+    });
+  };
+  const canUploadBackground =
+    !template.isArchived && uploadFetcher.state === "idle";
+  const autosave = useDraftAutosave({
+    action: `${templatePath}/draft`,
+    // The same as published is no draft
+    target: stateKey === publishedKey ? null : { layout: layoutToSave, qrcode },
+    saved: stableStringify(draft),
+    enabled: stateKey !== loadedKey && !template.isArchived,
+  });
+  // Loads the published version or the draft into the editor
+  const loadVersion = (source: {
+    layout: PrismaJson.TextBlock[];
+    qrcode: PrismaJson.QRCode;
+  }) => {
+    setLayout(source.layout);
+    setQrcode(source.qrcode);
+    setAddedIds(new Set());
+    setSelected(null);
+    setQrSelected(false);
+    setLoadedKey(
+      stableStringify({
+        layout: withMergedSegments(source.layout),
+        qrcode: source.qrcode,
+      }),
+    );
+  };
 
   // Dragging the canvas deselects, except with the text tool
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -389,6 +456,12 @@ function TemplateCanvas({
     })),
   ];
 
+  // Removes a text block; the autosave stores the change
+  const deleteLayer = (id: string) => {
+    setLayout((current) => current.filter((b) => b.id !== id));
+    if (selected?.id === id) setSelected(null);
+  };
+
   // Moves a text block before the block at toIndex of the layout (the end of
   // the layout if toIndex is its length)
   const reorderLayer = (id: string, toIndex: number) => {
@@ -437,8 +510,6 @@ function TemplateCanvas({
     });
   };
 
-  const templatePath = `/org/program/${program.id}/templates/${template.id}`;
-
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#fafafa]">
       {/* Sticky header; transparent, so only the controls cover the canvas */}
@@ -466,11 +537,28 @@ function TemplateCanvas({
               <SelectValue placeholder="Select a template" />
             </SelectTrigger>
             <SelectContent>
-              {program.templates.map((t) => (
-                <SelectItem key={t.id} value={String(t.id)}>
-                  {t.name}
-                </SelectItem>
-              ))}
+              {program.templates
+                .filter((t) => !t.isArchived)
+                .map((t) => (
+                  <SelectItem key={t.id} value={String(t.id)}>
+                    {t.name}
+                  </SelectItem>
+                ))}
+              {program.templates.some((t) => t.isArchived) && (
+                <>
+                  <SelectSeparator />
+                  <SelectGroup>
+                    <SelectLabel>Archive</SelectLabel>
+                    {program.templates
+                      .filter((t) => t.isArchived)
+                      .map((t) => (
+                        <SelectItem key={t.id} value={String(t.id)}>
+                          {t.name}
+                        </SelectItem>
+                      ))}
+                  </SelectGroup>
+                </>
+              )}
             </SelectContent>
           </Select>
 
@@ -529,7 +617,30 @@ function TemplateCanvas({
           </ToggleGroupItem>
         </ToggleGroup>
 
-        {/* Saves through the action of the classic editor route */}
+        {/* Always in the layout, so the buttons next to it do not move when it
+            appears; shown as soon as the template differs from the saved one,
+            not only once the autosave has stored a draft */}
+        <Button
+          type="button"
+          variant="outline"
+          aria-hidden={!(isDirty || draft)}
+          tabIndex={isDirty || draft ? 0 : -1}
+          disabled={!(isDirty || draft)}
+          className={`bg-background transition-opacity duration-150 ${isDirty || draft ? "opacity-100" : "pointer-events-none opacity-0"}`}
+          onClick={() => setConfirmingDiscard(true)}
+        >
+          Discard changes
+        </Button>
+        <DiscardChangesDialog
+          open={confirmingDiscard}
+          onOpenChange={setConfirmingDiscard}
+          onConfirm={() => {
+            autosave.discard();
+            loadVersion({ layout: template.layout, qrcode: savedQrcode });
+          }}
+        />
+
+        {/* Publishes through the action of the classic editor route */}
         <fetcher.Form method="POST" action={`${templatePath}/edit-layout`}>
           <input
             type="hidden"
@@ -543,7 +654,7 @@ function TemplateCanvas({
             className={isDirty ? "" : "bg-background"}
             disabled={fetcher.state !== "idle"}
           >
-            Save
+            Save changes
           </Button>
         </fetcher.Form>
       </header>
@@ -802,19 +913,34 @@ function TemplateCanvas({
           <img
             className="absolute inset-0 size-full select-none"
             draggable={false}
-            src={`/org/program/${program.id}/templates/${template.id}/preview.png?t=${template.updatedAt}`}
+            src={`/org/program/${program.id}/templates/${template.id}/preview.png?${draft && version === "draft" ? `draft&t=${draftUpdatedAt}` : `t=${template.updatedAt}`}`}
             alt="Preview of the template"
           />
         )}
       </CanvasViewport>
 
+      <CanvasPdfDrop
+        enabled={mode === "edit" && canUploadBackground}
+        onDrop={uploadBackground}
+      />
+
       {mode === "edit" && (
         <CanvasLayers
           layers={layers}
+          background={{
+            hasPdf: template.backgroundBytes !== null,
+            // Archived templates are read-only
+            busy: uploadFetcher.state !== "idle" || template.isArchived,
+            downloadHref: `${templatePath}/background.pdf`,
+            // Uploads through the action of the classic editor route
+            uploading: uploadFetcher.state !== "idle",
+            onUpload: uploadBackground,
+          }}
           selectedId={qrSelected ? "qrcode" : (selected?.id ?? null)}
           onSelect={selectLayer}
           onHover={setHoveredLayerId}
           onReorder={reorderLayer}
+          onDelete={deleteLayer}
         />
       )}
 

@@ -107,6 +107,9 @@ export default function ProgramTemplatesPage({
                 .map((template: Template) => (
                   <SelectItem key={template.id} value={template.id.toString()}>
                     {template.name}
+                    {template.draftUpdatedAt && (
+                      <span className="text-muted-foreground"> · Draft</span>
+                    )}
                   </SelectItem>
                 ))}
               {archivedTemplates.length > 0 && (

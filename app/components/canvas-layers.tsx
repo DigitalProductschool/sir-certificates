@@ -4,8 +4,18 @@
 // Text blocks can be reordered by drag and drop: the list stays as it is while
 // dragging, and a blue line shows where the layer would be dropped.
 // Clicking a layer selects the element on the canvas.
-import { useState } from "react";
-import { Image, Layers, PanelLeftClose, QrCode, Type } from "lucide-react";
+import { useRef, useState } from "react";
+import {
+  Download,
+  Image,
+  Layers,
+  LoaderCircle,
+  PanelLeftClose,
+  QrCode,
+  Trash2,
+  Type,
+  Upload,
+} from "lucide-react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -38,14 +48,28 @@ export function textLayerLabel(block: PrismaJson.TextBlock) {
   return text === "" ? "Empty text" : text;
 }
 
+// Background PDF of the template: shown as buttons of the Background layer
+export type CanvasBackground = {
+  hasPdf: boolean;
+  // The buttons are disabled
+  busy: boolean;
+  // An upload is in progress, through the button or by dropping a file
+  uploading: boolean;
+  downloadHref: string;
+  onUpload: (file: File) => void;
+};
+
 export function CanvasLayers({
   layers,
+  background,
   selectedId,
   onSelect,
   onHover,
   onReorder,
+  onDelete,
 }: {
   layers: CanvasLayer[];
+  background: CanvasBackground;
   selectedId: string | null;
   onSelect: (layer: CanvasLayer) => void;
   // The layer under the pointer (or with keyboard focus), null when none
@@ -54,8 +78,11 @@ export function CanvasLayers({
   // index of the text layer it is dropped before (the number of text layers
   // to drop it at the end), counted before the layer is taken out
   onReorder: (id: string, toIndex: number) => void;
+  // Remove a text layer
+  onDelete: (id: string) => void;
 }) {
   const [open, setOpen] = useState(true);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const qrLayer = layers.find((layer) => layer.kind === "qrcode");
@@ -78,7 +105,7 @@ export function CanvasLayers({
     <button
       type="button"
       aria-current={layer.id === selectedId}
-      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${layer.id === selectedId ? "bg-accent font-medium" : ""} ${layer.id === draggingId ? "opacity-50" : ""}`}
+      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${layer.id === selectedId ? "bg-accent font-medium" : ""} ${layer.id === draggingId ? "opacity-50" : ""} ${layer.kind === "text" ? "pr-8" : ""}`}
       onClick={() => onSelect(layer)}
       onPointerEnter={() => onHover(layer.id)}
       onPointerLeave={() => onHover(null)}
@@ -138,9 +165,64 @@ export function CanvasLayers({
         </Button>
       </div>
       <ul className="mt-1 flex max-h-[40vh] flex-col overflow-y-auto">
-        <li className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
+        <li className="flex items-center gap-2 py-0.5 pl-2 pr-1 text-xs">
           <Image className="size-4 shrink-0" />
-          Background
+          <span className="grow">Background</span>
+          {background.uploading && (
+            <LoaderCircle
+              className="size-3.5 shrink-0 animate-spin text-muted-foreground"
+              role="status"
+              aria-label="Uploading background"
+            />
+          )}
+          {background.hasPdf && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button variant="ghost" size="icon" className="size-6" asChild>
+                  <a
+                    href={background.downloadHref}
+                    download
+                    aria-label="Download background"
+                  >
+                    <Download className="size-3.5" />
+                  </a>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Download background</TooltipContent>
+            </Tooltip>
+          )}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-6"
+                disabled={background.busy}
+                aria-label={
+                  background.hasPdf ? "Replace background" : "Upload background"
+                }
+                onClick={() => fileInput.current?.click()}
+              >
+                <Upload className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              {background.hasPdf ? "Replace background" : "Upload background"}
+            </TooltipContent>
+          </Tooltip>
+          <input
+            ref={fileInput}
+            type="file"
+            accept="application/pdf"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) background.onUpload(file);
+              // The same file can be chosen again
+              event.target.value = "";
+            }}
+          />
         </li>
         {qrLayer && (
           <li
@@ -164,7 +246,7 @@ export function CanvasLayers({
         {textLayers.map((layer, i) => (
           <li
             key={layer.id}
-            className="relative"
+            className="group relative"
             draggable
             onDragStart={(e) => {
               e.dataTransfer.effectAllowed = "move";
@@ -190,6 +272,25 @@ export function CanvasLayers({
             }}
           >
             {layerButton(layer)}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="absolute right-0.5 top-1/2 size-6 -translate-y-1/2 opacity-0 transition-none focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
+                  aria-label={`Delete layer ${layer.label}`}
+                  onClick={() => {
+                    // The row goes away without a pointer leave event
+                    onHover(null);
+                    onDelete(layer.id);
+                  }}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="right">Delete layer</TooltipContent>
+            </Tooltip>
             {lineIndex === i && <DropLine position="top" />}
             {lineIndex === i + 1 && i === textLayers.length - 1 && (
               <DropLine position="bottom" />

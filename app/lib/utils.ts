@@ -55,3 +55,14 @@ export function generateRandomId(length: number = 5) {
     Math.floor(Math.random() * 16).toString(16),
   ).join("");
 }
+
+// JSON with the keys of objects in a fixed order, to compare values. The
+// database returns the keys in another order than they were saved in.
+export const stableStringify = (value: unknown) =>
+  JSON.stringify(value, (_, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.entries(v).sort(([a], [b]) => a.localeCompare(b)),
+        )
+      : v,
+  );

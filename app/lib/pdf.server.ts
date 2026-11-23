@@ -534,6 +534,16 @@ export async function generateTemplatePreviewWithoutBackground(
   }
 }
 
+// Renders the complete preview, with the background. Not stored on disk (the
+// stored preview is the published version), e.g. for a draft.
+export async function generateTemplatePreviewUncached(template: Template) {
+  const sample = await buildTemplateSample(template, true);
+  const document = await pdfPreview(sample, { scale: 2 });
+  for await (const page of document) {
+    return page;
+  }
+}
+
 // Renders only the background layer. Not stored on disk.
 export async function generateTemplateBackgroundPreview(template: Template) {
   const pdf = await loadTemplateBackground(template);
