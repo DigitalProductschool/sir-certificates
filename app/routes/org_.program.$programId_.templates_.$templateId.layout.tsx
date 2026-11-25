@@ -13,7 +13,7 @@
 // - canvas-toolbar: tools and zoom control
 // - canvas-layers: list of the layers, to select elements
 import type { Route } from "./+types/org_.program.$programId_.templates_.$templateId.layout";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Link,
   isRouteErrorResponse,
@@ -45,6 +45,7 @@ import {
   textLayerLabel,
   type CanvasLayer,
 } from "~/components/canvas-layers";
+import { CanvasPage } from "~/components/canvas-page";
 import { CanvasPdfDrop } from "~/components/canvas-pdf-drop";
 import { CanvasToolbar } from "~/components/canvas-toolbar";
 import {
@@ -55,6 +56,7 @@ import {
   type CanvasTool,
 } from "~/components/canvas-viewport";
 import { Button } from "~/components/ui/button";
+import { parseTemplateLayoutForm } from "~/lib/schemas";
 import { mergeSegments, type TextRange } from "~/lib/text-segments";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import {
@@ -76,6 +78,7 @@ import {
 import { applyReplacements } from "~/lib/variables";
 import { generateRandomId, stableStringify } from "~/lib/utils";
 import { DiscardChangesDialog } from "~/components/discard-changes-dialog";
+import { useToast } from "~/hooks/use-toast";
 import { useDraftAutosave } from "~/hooks/use-draft-autosave";
 import { requireAdminWithProgram } from "~/lib/auth.server";
 import { prisma } from "~/lib/prisma.server";
@@ -143,15 +146,10 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     )?.name ??
     "";
 
-  // Only the fonts used by the layouts (and new blocks) are needed to measure
-  // the text
-  const fontNames = new Set([
-    defaultFont,
-    ...fontsOf(template.layout),
-    ...fontsOf(draft?.layout ?? []),
-  ]);
+  // All typefaces, for the font select of the toolbar. The editor loads the
+  // font files of the ones in use only.
   const typefaces = await prisma.typeface.findMany({
-    where: { name: { in: [...fontNames] } },
+    orderBy: { name: "asc" },
     select: { id: true, name: true, weight: true, style: true },
   });
 
@@ -291,6 +289,59 @@ function TemplateCanvas({
   };
   const canUploadBackground =
     !template.isArchived && uploadFetcher.state === "idle";
+  // The other background and page size changes, through the same action
+  const changeBackground = (data: Record<string, string | number>) =>
+    uploadFetcher.submit(data, {
+      method: "POST",
+      action: `${templatePath}/edit-layout`,
+    });
+  // Whether the background is drawn in the editor (it is not saved)
+  const [showBackground, setShowBackground] = useState(true);
+
+  // Copy and paste of the layout (texts and QR code), like in the classic editor
+  const { toast } = useToast();
+  const [copied, setCopied] = useState(false);
+  const [pasted, setPasted] = useState(false);
+  const copyLayout = async () => {
+    const clipText = JSON.stringify(
+      { mime: "x-certiffy/template-layout", layout: layoutToSave, qrcode },
+      null,
+      2,
+    );
+    await navigator.clipboard.writeText(clipText);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 500);
+  };
+  const pasteLayout = async () => {
+    let parsed: ReturnType<typeof parseTemplateLayoutForm> | null = null;
+    try {
+      const decoded = JSON.parse(await navigator.clipboard.readText());
+      if (decoded?.mime === "x-certiffy/template-layout") {
+        parsed = parseTemplateLayoutForm({
+          layout: JSON.stringify(decoded.layout),
+          qrcode: JSON.stringify(decoded.qrcode),
+        });
+      }
+    } catch {
+      /* not a layout: reported below */
+    }
+    if (!parsed || parsed.error !== undefined) {
+      toast({
+        title: "🔴 Paste layout failed",
+        description:
+          "No valid layout definition found while trying to paste the layout from the clipboard.",
+      });
+      return;
+    }
+    // The autosave stores the change, like any other
+    setLayout(parsed.layout);
+    setQrcode(parsed.qrcode);
+    setAddedIds(new Set());
+    setSelected(null);
+    setQrSelected(false);
+    setPasted(true);
+    setTimeout(() => setPasted(false), 500);
+  };
   const autosave = useDraftAutosave({
     action: `${templatePath}/draft`,
     // The same as published is no draft
@@ -428,7 +479,21 @@ function TemplateCanvas({
     ),
   });
 
-  const measurer = useTextMeasurer(typefaces);
+  // The font files are loaded for the fonts in the layout (and for new blocks),
+  // and for a font when it is chosen
+  const fontsInUse = [
+    ...new Set([
+      defaultFont,
+      ...layout.flatMap((b) => b.lines.map((l) => l.font)),
+    ]),
+  ]
+    .sort()
+    .join("\n");
+  const typefacesInUse = useMemo(
+    () => typefaces.filter((t) => fontsInUse.split("\n").includes(t.name)),
+    [typefaces, fontsInUse],
+  );
+  const measurer = useTextMeasurer(typefacesInUse);
   const selectedBlock = layout.find((b) => b.id === selected?.id);
 
   // Texts show sample data for their variables, except the one being edited
@@ -584,7 +649,7 @@ function TemplateCanvas({
               navigate(`/org/program/${program.id}/templates/${value}/layout`)
             }
           >
-            <SelectTrigger className="w-[220px] bg-background">
+            <SelectTrigger className="w-[286px] bg-background">
               <SelectValue placeholder="Select a template" />
             </SelectTrigger>
             <SelectContent>
@@ -710,12 +775,14 @@ function TemplateCanvas({
         onClick={onClick}
         onPointerDown={onPointerDown}
       >
-        <img
-          className="absolute inset-0 size-full select-none"
-          draggable={false}
-          src={`/org/program/${program.id}/templates/${template.id}/preview.png?backgroundOnly&t=${template.updatedAt}`}
-          alt="Background of the template"
-        />
+        {showBackground && (
+          <img
+            className="absolute inset-0 size-full select-none"
+            draggable={false}
+            src={`/org/program/${program.id}/templates/${template.id}/preview.png?backgroundOnly&t=${template.updatedAt}`}
+            alt="Background of the template"
+          />
+        )}
 
         {mode === "edit" && (
           <>
@@ -976,30 +1043,48 @@ function TemplateCanvas({
       />
 
       {mode === "edit" && (
-        <CanvasLayers
-          layers={layers}
-          qrSettings={{
-            show: qrcode.show,
-            onChange: (show) => {
-              setQrcode((current) => ({ ...current, show }));
-              if (!show) setQrSelected(false);
-            },
-          }}
-          background={{
-            hasPdf: template.backgroundBytes !== null,
+        // The panels at the left, one above the other. Only the panels take
+        // pointer events, not the space between them.
+        <div className="pointer-events-none fixed left-3 top-[72px] z-20 flex flex-col items-start gap-2 [&>*]:pointer-events-auto">
+          <CanvasPage
+            pageWidth={template.pageWidth}
+            pageHeight={template.pageHeight}
+            backgroundBytes={template.backgroundBytes}
+            showBackground={showBackground}
+            onShowBackgroundChange={setShowBackground}
             // Archived templates are read-only
-            busy: uploadFetcher.state !== "idle" || template.isArchived,
-            downloadHref: `${templatePath}/background.pdf`,
-            // Uploads through the action of the classic editor route
-            uploading: uploadFetcher.state !== "idle",
-            onUpload: uploadBackground,
-          }}
-          selectedId={qrSelected ? "qrcode" : (selected?.id ?? null)}
-          onSelect={selectLayer}
-          onHover={setHoveredLayerId}
-          onReorder={reorderLayer}
-          onDelete={deleteLayer}
-        />
+            busy={uploadFetcher.state !== "idle" || template.isArchived}
+            uploading={uploadFetcher.state !== "idle"}
+            downloadHref={`${templatePath}/background.pdf`}
+            onUpload={uploadBackground}
+            onRemoveBackground={() =>
+              changeBackground({ intent: "reset-background" })
+            }
+            onSizeChange={(pageWidth, pageHeight) =>
+              changeBackground({ intent: "blank-size", pageWidth, pageHeight })
+            }
+          />
+          <CanvasLayers
+            layers={layers}
+            qrSettings={{
+              show: qrcode.show,
+              onChange: (show) => {
+                setQrcode((current) => ({ ...current, show }));
+                if (!show) setQrSelected(false);
+              },
+            }}
+            selectedId={qrSelected ? "qrcode" : (selected?.id ?? null)}
+            onSelect={selectLayer}
+            onHover={setHoveredLayerId}
+            onReorder={reorderLayer}
+            onDelete={deleteLayer}
+            onCopy={copyLayout}
+            onPaste={pasteLayout}
+            copied={copied}
+            pasted={pasted}
+            pasteDisabled={template.isArchived}
+          />
+        </div>
       )}
 
       <CanvasToolbar

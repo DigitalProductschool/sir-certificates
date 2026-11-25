@@ -1,20 +1,20 @@
 // Layer control of the canvas editor: a small collapsible list of the layers
-// (background, QR code, text blocks), listed bottom-most layer first like the
+// (QR code, text blocks; the background is in the page control), listed
+// bottom-most layer first like the
 // order in the template data, so new text blocks appear at the end of the list.
 // Text blocks can be reordered by drag and drop: the list stays as it is while
 // dragging, and a blue line shows where the layer would be dropped.
 // Clicking a layer selects the element on the canvas.
-import { useRef, useState } from "react";
+import { useState } from "react";
 import {
-  Download,
-  Image,
+  ClipboardCheck,
+  ClipboardCopy,
+  ClipboardPaste,
   Layers,
-  LoaderCircle,
   PanelLeftClose,
   QrCode,
   Trash2,
   Type,
-  Upload,
 } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
@@ -51,29 +51,21 @@ export function textLayerLabel(block: PrismaJson.TextBlock) {
   return text === "" ? "Empty text" : text;
 }
 
-// Background PDF of the template: shown as buttons of the Background layer
-export type CanvasBackground = {
-  hasPdf: boolean;
-  // The buttons are disabled
-  busy: boolean;
-  // An upload is in progress, through the button or by dropping a file
-  uploading: boolean;
-  downloadHref: string;
-  onUpload: (file: File) => void;
-};
-
 export function CanvasLayers({
   layers,
-  background,
   qrSettings,
   selectedId,
   onSelect,
   onHover,
   onReorder,
   onDelete,
+  onCopy,
+  onPaste,
+  copied,
+  pasted,
+  pasteDisabled,
 }: {
   layers: CanvasLayer[];
-  background: CanvasBackground;
   // Whether the QR code is on the page, switched in its row
   qrSettings: { show: boolean; onChange: (show: boolean) => void };
   selectedId: string | null;
@@ -86,9 +78,15 @@ export function CanvasLayers({
   onReorder: (id: string, toIndex: number) => void;
   // Remove a text layer
   onDelete: (id: string) => void;
+  // Copy and paste the layout (texts and QR code, not the background); copied
+  // and pasted briefly show a check mark on the button
+  onCopy: () => void;
+  onPaste: () => void;
+  copied: boolean;
+  pasted: boolean;
+  pasteDisabled: boolean;
 }) {
   const [open, setOpen] = useState(true);
-  const fileInput = useRef<HTMLInputElement>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const qrLayer = layers.find((layer) => layer.kind === "qrcode");
@@ -129,7 +127,7 @@ export function CanvasLayers({
 
   if (!open) {
     return (
-      <div className="fixed left-3 top-[72px] z-20">
+      <div>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -150,86 +148,60 @@ export function CanvasLayers({
   }
 
   return (
-    <div className="fixed left-3 top-[72px] z-20 w-[232px] cursor-default rounded-lg border bg-background p-1 shadow-md">
+    <div className="w-[232px] cursor-default rounded-lg border bg-background p-1 shadow-md">
       <div className="flex items-center justify-between pl-2">
         <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
           <Layers className="size-3.5" />
           Layers
         </span>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-7"
-          aria-label="Hide layers"
-          aria-expanded
-          onClick={() => {
-            setOpen(false);
-            onHover(null);
-          }}
-        >
-          <PanelLeftClose />
-        </Button>
-      </div>
-      <ul className="mt-1 flex max-h-[40vh] flex-col overflow-y-auto">
-        <li className="flex items-center gap-2 py-0.5 pl-2 pr-1 text-xs">
-          <Image className="size-4 shrink-0" />
-          <span className="grow">Background</span>
-          {background.uploading && (
-            <LoaderCircle
-              className="size-3.5 shrink-0 animate-spin text-muted-foreground"
-              role="status"
-              aria-label="Uploading background"
-            />
-          )}
-          {background.hasPdf && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon" className="size-6" asChild>
-                  <a
-                    href={background.downloadHref}
-                    download
-                    aria-label="Download background"
-                  >
-                    <Download className="size-3.5" />
-                  </a>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Download background</TooltipContent>
-            </Tooltip>
-          )}
+        <div className="flex items-center">
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
-                type="button"
                 variant="ghost"
                 size="icon"
-                className="size-6"
-                disabled={background.busy}
-                aria-label={
-                  background.hasPdf ? "Replace background" : "Upload background"
-                }
-                onClick={() => fileInput.current?.click()}
+                className="size-7"
+                aria-label="Copy layout"
+                onClick={onCopy}
               >
-                <Upload className="size-3.5" />
+                {copied ? <ClipboardCheck /> : <ClipboardCopy />}
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="bottom">
-              {background.hasPdf ? "Replace background" : "Upload background"}
+            <TooltipContent side="top">
+              Copy layout (except background)
             </TooltipContent>
           </Tooltip>
-          <input
-            ref={fileInput}
-            type="file"
-            accept="application/pdf"
-            className="hidden"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) background.onUpload(file);
-              // The same file can be chosen again
-              event.target.value = "";
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7"
+                aria-label="Paste layout"
+                disabled={pasteDisabled}
+                onClick={onPaste}
+              >
+                {pasted ? <ClipboardCheck /> : <ClipboardPaste />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">Paste layout</TooltipContent>
+          </Tooltip>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            aria-label="Hide layers"
+            aria-expanded
+            onClick={() => {
+              setOpen(false);
+              onHover(null);
             }}
-          />
-        </li>
+          >
+            <PanelLeftClose />
+          </Button>
+        </div>
+      </div>
+      <ul className="mt-1 flex max-h-[40vh] flex-col overflow-y-auto">
         {qrLayer && (
           <li
             className="relative"
@@ -294,7 +266,7 @@ export function CanvasLayers({
                   type="button"
                   variant="ghost"
                   size="icon"
-                  className="absolute right-0.5 top-1/2 size-6 -translate-y-1/2 opacity-0 transition-none focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
+                  className={`absolute right-0.5 top-1/2 size-6 -translate-y-1/2 transition-none focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 ${layer.id === selectedId ? "opacity-100" : "opacity-0"}`}
                   aria-label={`Delete layer ${layer.label}`}
                   onClick={() => {
                     // The row goes away without a pointer leave event

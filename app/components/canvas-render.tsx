@@ -1,7 +1,7 @@
 // Client-side rendering of the template content in the canvas editor: loading
 // the fonts and measuring text, wrapping and placing text blocks like
 // pdf.server.ts does when it draws them into the PDF, and the QR code.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import type { Typeface } from "~/generated/prisma/client";
 
@@ -25,19 +25,22 @@ export type Measurer = {
   css: (font: string) => React.CSSProperties;
 };
 
-// Loads the fonts of the layout into the browser and returns functions to
-// measure and style text with them (in the unit of the size passed in). Until
-// a font is loaded, or if it fails to load, text uses a fallback font and an
-// average glyph width.
+// Loads the given fonts into the browser (each once, also when the list grows
+// later) and returns functions to measure and style text with them (in the
+// unit of the size passed in). Until a font is loaded, or if it fails to load,
+// text uses a fallback font and an average glyph width.
 export function useTextMeasurer(
   typefaces: Pick<Typeface, "id" | "name" | "weight" | "style">[],
 ): Measurer {
   const [loaded, setLoaded] = useState<Set<string>>(new Set());
+  const requested = useRef(new Set<string>());
 
   useEffect(() => {
-    let cancelled = false;
+    const missing = typefaces.filter((t) => !requested.current.has(t.name));
+    if (missing.length === 0) return;
+    missing.forEach((t) => requested.current.add(t.name));
     Promise.all(
-      typefaces.map(async (t) => {
+      missing.map(async (t) => {
         const face = new FontFace(
           `certiffy-${t.id}`,
           `url(/org/typeface/${t.id}.ttf)`,
@@ -48,13 +51,8 @@ export function useTextMeasurer(
         return t.name;
       }),
     )
-      .then((names) => {
-        if (!cancelled) setLoaded(new Set(names));
-      })
+      .then((names) => setLoaded((current) => new Set([...current, ...names])))
       .catch((error) => console.error("Could not load fonts", error));
-    return () => {
-      cancelled = true;
-    };
   }, [typefaces]);
 
   // The canvas context with the font set, or null if it is not available
