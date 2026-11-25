@@ -67,12 +67,31 @@ export async function action({ request, params }: Route.ActionArgs) {
   const inputs = submission.value;
 
   // Archived templates can only stay assigned, not be newly selected
-  const current = await prisma.certificate.findUnique({
-    where: { id: Number(params.certId) },
+  // (only a certificate of this batch and program, here and below)
+  const current = await prisma.certificate.findFirst({
+    where: {
+      id: Number(params.certId),
+      batchId: Number(params.batchId),
+      batch: { programId: Number(params.programId) },
+    },
     select: { templateId: true },
   });
-  if (current?.templateId !== Number(inputs.templateId)) {
-    await assertTemplateNotArchived(Number(inputs.templateId));
+  if (!current) {
+    throw new Response(null, { status: 404, statusText: "Not Found" });
+  }
+  // The template must be one of this program (the form only offers those)
+  const template = await prisma.template.findFirst({
+    where: {
+      id: Number(inputs.templateId),
+      programId: Number(params.programId),
+    },
+    select: { id: true },
+  });
+  if (!template) {
+    throw new Response(null, { status: 400, statusText: "Unknown template" });
+  }
+  if (current.templateId !== template.id) {
+    await assertTemplateNotArchived(template.id);
   }
   let dbError: string | null = null;
 
@@ -80,6 +99,7 @@ export async function action({ request, params }: Route.ActionArgs) {
     .update({
       where: {
         id: Number(params.certId),
+        batchId: Number(params.batchId),
         batch: {
           is: {
             programId: Number(params.programId),
@@ -92,7 +112,7 @@ export async function action({ request, params }: Route.ActionArgs) {
         email: inputs.email,
         teamName: inputs.teamName,
         template: {
-          connect: { id: Number(inputs.templateId) },
+          connect: { id: template.id },
         },
       },
       include: {
@@ -147,6 +167,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const certificate = await prisma.certificate.findUnique({
     where: {
       id: Number(params.certId),
+      batchId: Number(params.batchId),
       batch: {
         is: {
           programId: Number(params.programId),
