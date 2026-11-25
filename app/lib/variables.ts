@@ -30,6 +30,7 @@ export const CERTIFICATE_VARIABLE_GROUPS: VariableGroup[] = [
 			{ placeholder: "certificate.fullNameCaps", label: "FULL NAME" },
 			{ placeholder: "certificate.firstNameCaps", label: "FIRST NAME" },
 			{ placeholder: "certificate.lastNameCaps", label: "LAST NAME" },
+			{ placeholder: "certificate.teamNameCaps", label: "TEAM NAME" },
 		],
 	},
 	{
@@ -99,6 +100,7 @@ export function prepareCertificateReplacements(
 		"certificate.lastName": certificate.lastName || "",
 		"certificate.lastNameCaps": certificate.lastName?.toUpperCase() || "",
 		"certificate.teamName": certificate.teamName || "",
+		"certificate.teamNameCaps": certificate.teamName?.toUpperCase() || "",
 		"certificate.id": certificate.uuid || "",
 		"batch.name": batch.name || "",
 		"batch.startDate": startDate,
