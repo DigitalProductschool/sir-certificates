@@ -20,6 +20,7 @@ export function VariableMenu({
   onInsert,
   onClose,
   triggerSize = "icon",
+  triggerClassName,
 }: {
   groups: VariableGroup[];
   onInsert: (placeholder: string) => void;
@@ -27,15 +28,27 @@ export function VariableMenu({
   // trigger button — use this to refocus the field that was inserted into.
   onClose?: () => void;
   triggerSize?: "icon" | "icon-sm";
+  triggerClassName?: string;
 }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size={triggerSize}>
+        <Button
+          type="button"
+          variant="ghost"
+          size={triggerSize}
+          className={triggerClassName}
+          aria-label="Add variable"
+        >
           <Braces />
         </Button>
       </DropdownMenuTrigger>
+      {/* data-no-pan: the menus are portals, but their events bubble through
+          the React tree to the canvas editor, which they must not pan or
+          deselect */}
       <DropdownMenuContent
+        data-no-pan
+        data-info-popup
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           onClose?.();
@@ -46,7 +59,7 @@ export function VariableMenu({
           <DropdownMenuSub key={group.group}>
             <DropdownMenuSubTrigger>{group.group}</DropdownMenuSubTrigger>
             <DropdownMenuPortal>
-              <DropdownMenuSubContent>
+              <DropdownMenuSubContent data-no-pan data-info-popup>
                 {group.variables.map((v) => (
                   <DropdownMenuItem
                     key={v.placeholder}

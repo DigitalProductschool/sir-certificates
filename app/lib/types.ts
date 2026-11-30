@@ -34,6 +34,12 @@ declare global {
 			lines: TextSegment[];
 		};
 
+		// Unpublished version of the layout and QR code of a template
+		type TemplateDraft = {
+			layout: TextBlock[];
+			qrcode: QRCode | null;
+		};
+
 		type TextSegment = {
 			id: string;
 			font: string;

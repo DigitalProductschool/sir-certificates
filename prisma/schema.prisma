@@ -199,6 +199,14 @@ model Template {
   /// [QRCode]
   qrcode        Json?
 
+  // Work in progress of the template editors (layout and QR code), autosaved
+  // while editing. null = no draft. layout/qrcode above stay the published
+  // version, used for all certificates, until the draft is published.
+  /// [TemplateDraft]
+  draft         Json?
+  // Last change of the draft. updatedAt is not touched by draft changes.
+  draftUpdatedAt DateTime?
+
   locale        String    @default("en-US")
 
   // Archived templates are hidden from certificate template selects and are

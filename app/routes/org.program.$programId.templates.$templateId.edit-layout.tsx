@@ -14,7 +14,10 @@ import {
   isRouteErrorResponse,
 } from "react-router";
 import { requireAdminWithProgram } from "~/lib/auth.server";
+import { Prisma } from "~/generated/prisma/client";
 import { prisma, throwErrorResponse } from "~/lib/prisma.server";
+import { parseTemplateLayoutForm } from "~/lib/schemas";
+import { stableStringify } from "~/lib/utils";
 
 import {
   generateTemplateSample,
@@ -54,6 +57,8 @@ import {
 import { LayoutEditor } from "~/components/template-layout-editor";
 import { LayoutBackgroundEditor } from "~/components/template-background-editor";
 import { LayoutQRCodeEditor } from "~/components/template-qrcode-editor";
+import { DiscardChangesDialog } from "~/components/discard-changes-dialog";
+import { useDraftAutosave } from "~/hooks/use-draft-autosave";
 import { useToast } from "~/hooks/use-toast";
 
 export function meta({ data }: Route.MetaArgs) {
@@ -156,30 +161,11 @@ export async function action({ request, params }: Route.ActionArgs) {
   }
 
   const inputs = Object.fromEntries(formData) as { [k: string]: string };
-  let layoutJSON: PrismaJson.TextBlock[];
-  let qrJSON: PrismaJson.QRCode;
-
-  // @todo verify schema of incoming JSON
-  try {
-    layoutJSON = JSON.parse(inputs.layout);
-  } catch {
-    throw new Response(null, {
-      status: 400,
-      statusText: "Invalid JSON layout",
-    });
+  const parsed = parseTemplateLayoutForm(inputs);
+  if (parsed.error !== undefined) {
+    throw new Response(null, { status: 400, statusText: parsed.error });
   }
 
-  // @todo verify schema of incoming JSON
-  try {
-    qrJSON = JSON.parse(inputs.qrcode);
-  } catch {
-    throw new Response(null, {
-      status: 400,
-      statusText: "Invalid JSON layout",
-    });
-  }
-
-  // If this email exists already for this batch, update instead of create
   const template = await prisma.template
     .update({
       where: {
@@ -187,8 +173,11 @@ export async function action({ request, params }: Route.ActionArgs) {
         programId: Number(params.programId),
       },
       data: {
-        layout: layoutJSON,
-        qrcode: qrJSON,
+        // Publishing: the draft becomes the published version
+        layout: parsed.layout,
+        qrcode: parsed.qrcode,
+        draft: Prisma.DbNull,
+        draftUpdatedAt: null,
         name: inputs.name,
       },
     })
@@ -255,8 +244,12 @@ function TemplateEditor({
   typefaces,
 }: Route.ComponentProps["loaderData"]) {
   const navigation = useNavigation();
-  const [layout, setLayout] = useState<PrismaJson.TextBlock[]>(template.layout);
-  const [qrcode, setQrcode] = useState(template.qrcode);
+  // The editor starts from the draft, if there is one
+  const draft = template.draft;
+  const [layout, setLayout] = useState<PrismaJson.TextBlock[]>(
+    draft?.layout ?? template.layout,
+  );
+  const [qrcode, setQrcode] = useState(draft?.qrcode ?? template.qrcode);
   const [copySuccess, setCopySuccess] = useState(false);
   const [pasteSuccess, setPasteSuccess] = useState(false);
   const [showBackground, setShowBackground] = useState(true);
@@ -266,8 +259,34 @@ function TemplateEditor({
   // Unsaved layout changes (text blocks and QR code). The background preview
   // toggle is intentionally not part of this, because it is never persisted.
   const isDirty =
-    JSON.stringify(layout) !== JSON.stringify(template.layout) ||
-    JSON.stringify(qrcode) !== JSON.stringify(template.qrcode);
+    stableStringify(layout) !== stableStringify(template.layout) ||
+    stableStringify(qrcode) !== stableStringify(template.qrcode);
+
+  // Draft: changes are saved to the draft automatically, "Save changes" makes
+  // them the saved (live) template. The preview shows the draft while the
+  // editor differs from the saved template.
+  const version = isDirty ? "draft" : "published";
+  const stateKey = stableStringify({ layout, qrcode });
+  // The state as it was loaded (or switched to): nothing is saved before the
+  // user changes it
+  const [loadedKey, setLoadedKey] = useState(stateKey);
+  const templatePath = `/org/program/${template.programId}/templates/${template.id}`;
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const autosave = useDraftAutosave({
+    action: `${templatePath}/draft`,
+    // The same as published is no draft
+    target: isDirty && qrcode ? { layout, qrcode } : null,
+    saved: stableStringify(draft),
+    enabled: stateKey !== loadedKey && !template.isArchived,
+  });
+  const loadVersion = (source: {
+    layout: PrismaJson.TextBlock[];
+    qrcode: PrismaJson.QRCode | null;
+  }) => {
+    setLayout(source.layout);
+    setQrcode(source.qrcode);
+    setLoadedKey(stableStringify(source));
+  };
 
   // Set by the create template route when the chosen PDF was invalid
   const pdfRejected = searchParams.get("pdf") === "rejected";
@@ -360,11 +379,39 @@ function TemplateEditor({
               variant={isDirty ? "default" : "outline"}
               disabled={navigation.state !== "idle"}
             >
-              Save and Preview
+              Save changes
             </Button>
           </Form>
           )}
         </div>
+
+        {(draft || isDirty) && !template.isArchived && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-blue-300 bg-blue-50 p-3 text-sm text-blue-900 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-200">
+            <span className="grow">
+              Changes are saved automatically as a draft. They apply to the
+              template once you save them.
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmingDiscard(true)}
+            >
+              Discard changes
+            </Button>
+            <DiscardChangesDialog
+              open={confirmingDiscard}
+              onOpenChange={setConfirmingDiscard}
+              onConfirm={() => {
+                autosave.discard();
+                loadVersion({
+                  layout: template.layout,
+                  qrcode: template.qrcode,
+                });
+              }}
+            />
+          </div>
+        )}
 
         {template.isArchived && (
           <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300">
@@ -429,7 +476,7 @@ function TemplateEditor({
 
         <img
           className="drop-shadow-xl"
-          src={`preview.png?${showBackground ? "" : "hideBackground&"}t=${template.updatedAt}`}
+          src={`preview.png?${showBackground ? "" : "hideBackground&"}${draft && version === "draft" ? `draft&t=${template.draftUpdatedAt}` : `t=${template.updatedAt}`}`}
           alt="Preview of the template"
         />
       </div>

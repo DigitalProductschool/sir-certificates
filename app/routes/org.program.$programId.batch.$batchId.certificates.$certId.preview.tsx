@@ -27,9 +27,12 @@ export function meta() {
 export async function loader({ request, params }: Route.LoaderArgs) {
   await requireAdminWithProgram(request, Number(params.programId));
 
-  const certificate = await prisma.certificate.findUnique({
+  // Only a certificate of this batch, and of this program
+  const certificate = await prisma.certificate.findFirst({
     where: {
       id: Number(params.certId),
+      batchId: Number(params.batchId),
+      batch: { programId: Number(params.programId) },
     },
   });
 
