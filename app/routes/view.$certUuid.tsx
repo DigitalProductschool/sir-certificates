@@ -34,6 +34,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
         lastName: true,
         email: true,
         teamName: true,
+        createdAt: true,
         publishedAt: true,
         updatedAt: true,
         batch: {

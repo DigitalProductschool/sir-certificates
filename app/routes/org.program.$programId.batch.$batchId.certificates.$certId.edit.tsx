@@ -69,7 +69,7 @@ export async function action({ request, params }: Route.ActionArgs) {
   // Archived templates can only stay assigned, not be newly selected
   const current = await prisma.certificate.findUnique({
     where: { id: Number(params.certId) },
-    select: { templateId: true },
+    select: { templateId: true, createdAt: true },
   });
   if (current?.templateId !== Number(inputs.templateId)) {
     await assertTemplateNotArchived(Number(inputs.templateId));
@@ -91,6 +91,13 @@ export async function action({ request, params }: Route.ActionArgs) {
         lastName: inputs.lastName,
         email: inputs.email,
         teamName: inputs.teamName,
+        // Only touch createdAt if the day changed, so the stored time of day is
+        // kept; a new day is set to mid-day UTC.
+        createdAt:
+          inputs.createdAt &&
+          inputs.createdAt !== current?.createdAt.toISOString().slice(0, 10)
+            ? new Date(`${inputs.createdAt}T12:00:00Z`)
+            : undefined,
         template: {
           connect: { id: Number(inputs.templateId) },
         },
@@ -198,7 +205,10 @@ export default function EditCertificateDialog({
   const [form, fields] = useForm({
     lastResult: actionData,
     constraint: getZodConstraint(schema),
-    defaultValue: certificate,
+    defaultValue: {
+      ...certificate,
+      createdAt: certificate.createdAt.toISOString().slice(0, 10),
+    },
     shouldValidate: "onBlur",
     shouldRevalidate: "onInput",
     onValidate({ formData }) {
@@ -241,10 +251,10 @@ export default function EditCertificateDialog({
           </DialogHeader>
           <Form
             method="POST"
-            className="grid gap-2 py-4"
+            className="grid gap-4 py-4"
             {...getFormProps(form)}
           >
-            <div className="flex flex-col gap-1 mb-8">
+            <div className="flex flex-col gap-1 mb-2">
               <Label htmlFor="templateId">Template</Label>
               <Select
                 {...getSelectProps(fields.templateId)}
@@ -288,12 +298,14 @@ export default function EditCertificateDialog({
                 error={fields.lastName.errors?.join(", ")}
               />
             </div>
-            <div
-              id={fields.firstName.errorId}
-              className="-mt-3 mb-2 text-xs font-semibold text-red-500"
-            >
-              {fields.firstName.errors}
-            </div>
+            {fields.firstName.errors && (
+              <div
+                id={fields.firstName.errorId}
+                className="-mt-3 text-xs font-semibold text-red-500"
+              >
+                {fields.firstName.errors}
+              </div>
+            )}
 
             <FormField
               {...getInputProps(fields.email, { type: "email" })}
@@ -304,6 +316,11 @@ export default function EditCertificateDialog({
               {...getInputProps(fields.teamName, { type: "text" })}
               label="Team"
               error={fields.teamName.errors?.join(", ")}
+            />
+            <FormField
+              {...getInputProps(fields.createdAt, { type: "date" })}
+              label="Certificate created"
+              error={fields.createdAt.errors?.join(", ")}
             />
             <div id={form.errorId}>{form.errors}</div>
           </Form>

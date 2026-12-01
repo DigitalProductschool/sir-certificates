@@ -74,6 +74,8 @@ export const CertificateInputSchema = z.object({
 		.toLowerCase(),
 	teamName: z.string().optional().nullable(),
 	templateId: z.int("Please select a template"),
+	// Date (YYYY-MM-DD) from <input type="date">; only editable on the edit route
+	createdAt: z.iso.date({ message: "Please enter a valid date" }).optional(),
 });
 
 export const emailTemplateFieldsSchema = z.object({
