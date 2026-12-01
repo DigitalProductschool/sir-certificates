@@ -271,12 +271,15 @@ export const EMAIL_KEY_VARIABLE_GROUPS: Record<EmailKey, VariableGroup[]> = {
   ],
 };
 
-// Flags `{variable}` placeholders that aren't in EMAIL_KEY_VARIABLE_GROUPS for this template key.
-export function checkUnknownVariables(key: EmailKey, texts: string[]): string[] {
+// Flags placeholders in the texts that aren't in the given variable groups, or
+// that use a format incorrectly. `where` completes the message, e.g. "this email".
+export function checkVariables(
+  groups: VariableGroup[],
+  texts: string[],
+  where: string,
+): string[] {
   const known = new Map(
-    EMAIL_KEY_VARIABLE_GROUPS[key].flatMap((g) =>
-      g.variables.map((v) => [v.placeholder, v] as const),
-    ),
+    groups.flatMap((g) => g.variables.map((v) => [v.placeholder, v] as const)),
   );
   const problems = new Set<string>();
 
@@ -284,7 +287,7 @@ export function checkUnknownVariables(key: EmailKey, texts: string[]): string[] 
     for (const [placeholder, name, format] of text.matchAll(PLACEHOLDER_PATTERN)) {
       const variable = known.get(name);
       if (!variable) {
-        problems.add(`\`${placeholder}\` is not an available variable for this email`);
+        problems.add(`\`${placeholder}\` is not an available variable for ${where}`);
       } else if (format !== undefined && !variable.defaultFormat) {
         problems.add(`\`${placeholder}\` is not a date, so it doesn't take a format`);
       } else if (format !== undefined && !isDateFormat(format)) {
@@ -296,4 +299,8 @@ export function checkUnknownVariables(key: EmailKey, texts: string[]): string[] 
   }
 
   return [...problems];
+}
+
+export function checkUnknownVariables(key: EmailKey, texts: string[]): string[] {
+  return checkVariables(EMAIL_KEY_VARIABLE_GROUPS[key], texts, "this email");
 }

@@ -112,7 +112,9 @@ function DateVariableItem({
         <DropdownMenuSubContent>
           <DropdownMenuItem onSelect={() => onInsert(variable.placeholder)}>
             Default
-            <FormatPreview locale={locale} format={defaultFormat} />
+            <DropdownMenuShortcut className="pl-4 tracking-normal">
+              {formatDate(PREVIEW_DATE, locale, defaultFormat)}
+            </DropdownMenuShortcut>
           </DropdownMenuItem>
           {(Object.keys(DATE_FORMATS) as DateFormat[]).map((format) => (
             <DropdownMenuItem
@@ -120,26 +122,13 @@ function DateVariableItem({
               onSelect={() => onInsert(`${variable.placeholder}:${format}`)}
             >
               {DATE_FORMATS[format].label}
-              <FormatPreview locale={locale} format={format} />
+              <DropdownMenuShortcut className="pl-4 tracking-normal">
+                {formatDate(PREVIEW_DATE, locale, format)}
+              </DropdownMenuShortcut>
             </DropdownMenuItem>
           ))}
         </DropdownMenuSubContent>
       </DropdownMenuPortal>
     </DropdownMenuSub>
-  );
-}
-
-// Example of a date format, styled like a menu shortcut (right-aligned, muted)
-function FormatPreview({
-  locale,
-  format,
-}: {
-  locale: string;
-  format: DateFormat;
-}) {
-  return (
-    <DropdownMenuShortcut className="pl-4 tracking-normal">
-      {formatDate(PREVIEW_DATE, locale, format)}
-    </DropdownMenuShortcut>
   );
 }

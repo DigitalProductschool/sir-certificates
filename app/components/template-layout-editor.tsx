@@ -38,6 +38,7 @@ import {
 
 import { VariableMenu } from "~/components/variable-menu";
 import { useVariableInsertion } from "~/hooks/use-variable-insertion";
+import { VariableWarnings } from "~/components/variable-warnings";
 import { CERTIFICATE_VARIABLE_GROUPS } from "~/lib/variables";
 import { generateRandomId, hexToRgbArray, rgbToHex } from "~/lib/utils";
 
@@ -240,6 +241,11 @@ function TextRow({
             })
           }
           {...trackingProps}
+        />
+        <VariableWarnings
+          groups={CERTIFICATE_VARIABLE_GROUPS}
+          texts={[settings.text]}
+          where="this template"
         />
       </td>
       <td>

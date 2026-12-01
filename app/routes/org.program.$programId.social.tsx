@@ -18,6 +18,7 @@ import { Textarea } from "~/components/ui/textarea";
 import { InputTiny } from "~/components/ui/input-tiny";
 import { FormUpdate } from "~/components/form-update";
 import { VariableMenu } from "~/components/variable-menu";
+import { VariableWarnings } from "~/components/variable-warnings";
 
 import { useVariableInsertion } from "~/hooks/use-variable-insertion";
 import { requireAdminWithProgram } from "~/lib/auth.server";
@@ -198,6 +199,11 @@ export default function ProgramSocialPage({
                 {...ogTitleTrackingProps}
               />
             </FormUpdate>
+            <VariableWarnings
+              groups={SOCIAL_PREVIEW_VARIABLE_GROUPS}
+              texts={[ogTitle]}
+              where="the social preview"
+            />
           </div>
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between max-w-[650px]">
@@ -226,6 +232,11 @@ export default function ProgramSocialPage({
                 {...ogDescriptionTrackingProps}
               />
             </FormUpdate>
+            <VariableWarnings
+              groups={SOCIAL_PREVIEW_VARIABLE_GROUPS}
+              texts={[ogDescription]}
+              where="the social preview"
+            />
           </div>
         </section>
 
