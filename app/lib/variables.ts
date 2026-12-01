@@ -132,7 +132,7 @@ export function prepareCertificateReplacements(
 	const dateOf = (key: string, date: Date): DateReplacement => ({
 		date,
 		locale,
-		defaultFormat: DATE_DEFAULT_FORMATS.get(key)!,
+		defaultFormat: DATE_DEFAULT_FORMATS.get(key) ?? "short",
 	});
 
 	return {
