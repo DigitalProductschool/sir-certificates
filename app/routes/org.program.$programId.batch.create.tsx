@@ -32,8 +32,8 @@ export async function action({ request, params }: Route.ActionArgs) {
   const batch = await prisma.batch.create({
     data: {
       name: inputs.name,
-      startDate: new Date(inputs.startDate),
-      endDate: new Date(inputs.endDate),
+      startDate: new Date(`${inputs.startDate}T12:00:00Z`),
+      endDate: new Date(`${inputs.endDate}T12:00:00Z`),
       program: {
         connect: {
           id: Number(params.programId),
@@ -75,7 +75,9 @@ export default function CreateBatchDialog() {
           method="POST"
           ref={formRef}
           onChange={() => {
-            formRef.current && setFormIsValid(formRef.current.checkValidity());
+            if (formRef.current) {
+              setFormIsValid(formRef.current.checkValidity());
+            }
           }}
         >
           <DialogHeader>

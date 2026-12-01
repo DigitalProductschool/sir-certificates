@@ -41,8 +41,8 @@ export async function action({ request, params }: Route.ActionArgs) {
     },
     data: {
       name: inputs.name,
-      startDate: new Date(inputs.startDate),
-      endDate: new Date(inputs.endDate),
+      startDate: new Date(`${inputs.startDate}T12:00:00Z`),
+      endDate: new Date(`${inputs.endDate}T12:00:00Z`),
     },
   });
 
