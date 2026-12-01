@@ -83,6 +83,7 @@ export type CertificateView = Prisma.CertificateGetPayload<{
 		lastName: true;
 		email: true;
 		teamName: true;
+		createdAt: true;
 		updatedAt: true;
 	};
 }>;

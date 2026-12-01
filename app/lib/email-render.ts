@@ -1,4 +1,4 @@
-import { applyReplacements } from "./variables";
+import { applyReplacements, type Replacements } from "./variables";
 import type { EmailTemplate } from "~/generated/prisma/client";
 
 export type EmailLinks = {
@@ -19,7 +19,7 @@ export function prepareLinkReplacements(links: EmailLinks): Record<string, strin
 
 export function renderEmailTemplate(
   template: Pick<EmailTemplate, "subject" | "htmlBody" | "textBody">,
-  replacements: Record<string, string>,
+  replacements: Replacements,
 ) {
   return {
     subject: applyReplacements(template.subject, replacements),

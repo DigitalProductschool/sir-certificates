@@ -6,6 +6,7 @@ import { EmailRestoreButton } from "~/components/email-restore-button";
 
 import { type EmailKey } from "~/lib/email-templates";
 import { renderEmailTemplate } from "~/lib/email-render";
+import type { Replacements } from "~/lib/variables";
 import type { ResolvedEmailTemplate } from "~/lib/email.server";
 
 export function EmailPreview({
@@ -19,7 +20,7 @@ export function EmailPreview({
 }: {
   emailKey: EmailKey;
   template: ResolvedEmailTemplate;
-  replacements: Record<string, string>;
+  replacements: Replacements;
   isSuperAdmin: boolean;
   superAdmins: { firstName: string; lastName: string; email: string }[];
   sendPreviewAction: string;

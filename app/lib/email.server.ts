@@ -34,6 +34,7 @@ import {
   checkUnknownVariables,
   EMAIL_KEY_VARIABLE_GROUPS,
   prepareCertificateReplacements,
+  type Replacements,
 } from "./variables";
 import type { EmailTemplate } from "~/generated/prisma/client";
 
@@ -109,7 +110,7 @@ export async function getEmailTemplate(
 export async function sendTemplatedEmail(
   key: EmailKey,
   to: { email: string; name: string },
-  replacements: Record<string, string>,
+  replacements: Replacements,
   opts: {
     programId?: number | null;
     attachments?: SendEmailV3_1.Attachment[];
@@ -160,7 +161,7 @@ export async function loadEmailTemplateEditor(
 function prepareSampleReplacements(
   sampleProgram: Awaited<ReturnType<typeof getSampleProgram>>,
   orgName: string,
-): Record<string, string> {
+): Replacements {
   return {
     ...prepareCertificateReplacements(
       getSampleCertificate(),

@@ -15,6 +15,7 @@ export function getSampleCertificate(): CertificateView {
     lastName: "LastName",
     teamName: "TeamName",
     email: SAMPLE_EMAIL,
+    createdAt: new Date(),
     updatedAt: new Date(),
   };
 }
