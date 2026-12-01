@@ -1,5 +1,5 @@
 import type { Route } from "./+types/org.program.$programId.settings";
-import { type ChangeEvent, useRef } from "react";
+import { type ChangeEvent, useRef, useState } from "react";
 import { Form, Link, useFetcher, useRouteLoaderData } from "react-router";
 
 import { ArrowUpRight, ImageUp, Trash2Icon } from "lucide-react";
@@ -9,15 +9,25 @@ import { Label } from "~/components/ui/label";
 import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
 import { FormUpdate } from "~/components/form-update";
+import { VariableMenu } from "~/components/variable-menu";
+import { VariableWarnings } from "~/components/variable-warnings";
 
+import { useVariableInsertion } from "~/hooks/use-variable-insertion";
 import { requireAdminWithProgram } from "~/lib/auth.server";
 import { prisma } from "~/lib/prisma.server";
+import { CERTIFICATE_VARIABLE_GROUPS } from "~/lib/variables";
 
 export function meta() {
   return [{ title: "Program Settings" }];
 }
 
 const allowedUpdateFields = ["name", "achievement", "about", "website"];
+
+// The current date makes no sense for the achievement text, which is the same
+// for all certificates of a program
+const ACHIEVEMENT_VARIABLE_GROUPS = CERTIFICATE_VARIABLE_GROUPS.filter(
+  (group) => group.group !== "Date",
+);
 
 export async function loader({ request, params }: Route.LoaderArgs) {
   await requireAdminWithProgram(request, Number(params.programId));
@@ -75,6 +85,15 @@ export default function ProgramSettings({ loaderData }: Route.ComponentProps) {
     ? fetcherAdvertise.formData.get("advertise") === "true"
     : program.advertise;
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const {
+    fieldRef: achievementFieldRef,
+    trackingProps: achievementTrackingProps,
+    insertAtCursor: insertAtAchievementCursor,
+    restoreFocus: restoreAchievementFocus,
+  } = useVariableInsertion<HTMLTextAreaElement>();
+  const [achievement, setAchievement] = useState<string>(
+    program.achievement ?? "",
+  );
 
   const handleUploadClick = () => {
     fileRef.current?.click();
@@ -103,7 +122,21 @@ export default function ProgramSettings({ loaderData }: Route.ComponentProps) {
         </section>
 
         <section className="flex flex-col gap-2">
-          <Label htmlFor="achievement">Achievement</Label>
+          <div className="flex items-center justify-between max-w-[500px]">
+            <Label htmlFor="achievement">Achievement</Label>
+            <VariableMenu
+              groups={ACHIEVEMENT_VARIABLE_GROUPS}
+              triggerSize="icon-sm"
+              onInsert={(placeholder) => {
+                const el = achievementFieldRef.current;
+                if (el) {
+                  insertAtAchievementCursor(el.value, `{${placeholder}}`);
+                  el.dispatchEvent(new Event("input", { bubbles: true }));
+                }
+              }}
+              onClose={restoreAchievementFocus}
+            />
+          </div>
           <p className="text-sm text-muted-foreground max-w-[500px]">
             Describe the key achievements the certificate is representing in a
             few words.
@@ -112,9 +145,18 @@ export default function ProgramSettings({ loaderData }: Route.ComponentProps) {
             <Textarea
               id="achievement"
               name="achievement"
+              ref={achievementFieldRef}
+              className="max-w-[500px]"
               defaultValue={program.achievement}
+              onChange={(event) => setAchievement(event.target.value)}
+              {...achievementTrackingProps}
             />
           </FormUpdate>
+          <VariableWarnings
+            groups={CERTIFICATE_VARIABLE_GROUPS}
+            texts={[achievement]}
+            where="the achievement text"
+          />
         </section>
 
         <section className="flex flex-col gap-2">
